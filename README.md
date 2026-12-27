@@ -32,4 +32,4 @@ Open **Host setup** on the room computer before projecting. Scan the single-use 
 
 Choose **Open projector view** and project only that tab. Select clues, open buzzers, score teams and reveal answers from the private controller. The controller shows the answer immediately. The projector and team phones receive it only after manual reveal. If you start a new room, repeat setup for that room.
 
-Currently deployed on Render, using this URL: https://two026winterretreatjeopardy.onrender.com
+Currently deployed on Render (https://dashboard.render.com/), using this URL: https://two026winterretreatjeopardy.onrender.com
