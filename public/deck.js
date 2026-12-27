@@ -42,3 +42,9 @@ export const deck = [
     ['This is the only state to have never produced an NBA player', 'What is Vermont'],
   ] },
 ];
+
+export const finale = {
+  category: 'CCM',
+  question: 'The youngest and oldest CCM leaders',
+  answer: 'Who is Emerson and Alex?',
+};

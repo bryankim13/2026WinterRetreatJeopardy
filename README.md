@@ -33,3 +33,9 @@ Open **Host setup** on the room computer before projecting. Scan the single-use 
 Choose **Open projector view** and project only that tab. Select clues, open buzzers, score teams and reveal answers from the private controller. The controller shows the answer immediately. The projector and team phones receive it only after manual reveal. If you start a new room, repeat setup for that room.
 
 Currently deployed on Render (https://dashboard.render.com/), using this URL: https://two026winterretreatjeopardy.onrender.com
+
+## Final wager
+
+Select **Final wager** above the board. You can start once at least one team joins, even if there are clues left. Confirming closes the board and team registration. Each team locks a private whole-number wager between zero and its positive score. Teams at zero or below can play for zero points.
+
+Wait for the wagers, then show the question to start the 60-second timer. Missing wagers default to zero. When everyone submits or time runs out, reveal submissions in ascending order of pre-round score. Mark each answer correct to add the wager or incorrect to subtract it. A missing answer loses the wager. The final reveal shows the answer and the winner or tied winners. Edit the final category, question and answer in `public/deck.js`.

@@ -219,3 +219,24 @@ input::placeholder { color: #888998; }
   .scan-panel .pair-qr { grid-row: span 2; margin: 0; }
   .scan-panel strong { align-self: end; }
 }
+.final-panel {
+  max-width: 920px;
+  margin: clamp(18px, 5vh, 55px) auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.final-panel .clue-kicker { justify-content: center; color: var(--accent); font-size: 17px; }
+.final-panel h1 { font-size: clamp(32px, 5vw, 67px); margin: 22px auto; }
+.final-panel p { color: var(--muted); font-size: 18px; margin-block: 14px; }
+.final-panel h2 { font-size: clamp(25px, 3vw, 44px); letter-spacing: -.035em; }
+.final-panel .button { display: inline-flex; margin: 8px 4px; }
+.final-panel .answer, .final-entry { background: var(--tint); padding: 18px; border-radius: 15px; }
+.final-panel .answer strong { font-size: clamp(20px, 2.2vw, 34px); }
+.final-entry p { margin-top: 0; }
+#final-clock { display: block; font-size: clamp(42px, 6vw, 84px); color: var(--accent); font-variant-numeric: tabular-nums; }
+#final-form { margin-top: 24px; text-align: left; }
+#final-form input { margin-block: 7px; }
+#final-form button { width: 100%; margin-inline: 0; }
+.scores-heading { flex-wrap: wrap; }
+.round-controls { display: flex; align-items: center; justify-content: space-between; padding-top: 12px; color: var(--muted); font-size: 13px; }
+.round-controls .button { color: var(--accent); background: var(--tint); min-height: 38px; }

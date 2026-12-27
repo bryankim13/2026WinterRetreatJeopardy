@@ -1,3 +1,4 @@
+import { finalView, runFinal, submitFinal } from './final-round.js';
 import qrcode from 'qrcode-generator';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -17,9 +18,10 @@ function send(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function view(room, privateHost = false) {
+function view(room, privateHost = false, teamId) {
   const { active, used, code, teams } = room;
   return {
+    final: finalView(room.final, privateHost, teamId),
     code, used, joinURL: room.joinURL, total: deck.reduce((sum, category) => sum + category.clues.length, 0),
     teams: teams.map(({ id, name, score, connections }) => ({ id, name, score, online: connections > 0 })),
     categories: deck.map(({ name, icon }) => ({ name, icon })),
@@ -34,10 +36,9 @@ function view(room, privateHost = false) {
 }
 
 function broadcast(room) {
-  const data = JSON.stringify(view(room));
-  const privateData = JSON.stringify(view(room, true));
   for (const client of room.clients) {
-    client.res.write(`data: ${client.privateHost ? privateData : data}\n\n`);
+    const data = view(room, client.privateHost, client.teamId);
+    client.res.write(`data: ${JSON.stringify(data)}\n\n`);
   }
 }
 
@@ -61,6 +62,7 @@ async function body(req) {
 }
 
 function updateGame(room, data) {
+  if (room.final || data.action === 'start-final') return runFinal(room, data, broadcast);
   const active = room.active;
   if (active && data.clueId !== active.id) return false;
   switch (data.action) {
@@ -161,7 +163,7 @@ const server = createServer(async (req, res) => {
       room.joinURL = localAddress ? `http://${localAddress}:${server.address().port}/join` : null;
       return send(res, 201, { code: room.code, token: room.hostToken, joinURL: room.joinURL });
     }
-    const match = path.match(/^\/api\/rooms\/([A-Z2-9]{6})\/(join|events|action|buzz|pair|claim|display)$/);
+    const match = path.match(/^\/api\/rooms\/([A-Z2-9]{6})\/(join|events|action|buzz|pair|claim|display|final)$/);
     const room = match && rooms.get(match[1]);
     if (!room) return send(res, 404, { error: 'Room not found. Check the room code and try again.' });
     const route = match[2];
@@ -175,7 +177,7 @@ const server = createServer(async (req, res) => {
         'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
       });
-      const client = { res, privateHost };
+      const client = { res, privateHost, teamId: team?.id };
       room.clients.add(client);
       if (team) team.connections++;
       broadcast(room);
@@ -199,6 +201,7 @@ const server = createServer(async (req, res) => {
       return send(res, 400, { error: 'Invalid request.' });
     }
     if (route === 'join') {
+      if (room.final) return send(res, 409, { error: 'The final round has started. Joining is closed.' });
       const name = typeof data.name === 'string' ? data.name.trim().replace(/\s+/g, ' ') : '';
       if (!name || name.length > 24) return send(res, 400, { error: 'Enter a team name up to 24 characters.' });
       if (room.teams.length >= 32) return send(res, 409, { error: 'This room is full.' });
@@ -239,6 +242,14 @@ const server = createServer(async (req, res) => {
     }
     if (route === 'action' && token && (token === room.hostToken || token === room.controller)) {
       if (!updateGame(room, data)) return send(res, 409, { error: 'That action is unavailable right now.' });
+      broadcast(room);
+      return send(res, 200, { ok: true });
+    }
+    if (route === 'final') {
+      const team = room.teams.find(team => team.token === token);
+      if (!team || !submitFinal(room.final, team, data)) {
+        return send(res, 409, { error: 'Submission closed, invalid or already received.' });
+      }
       broadcast(room);
       return send(res, 200, { ok: true });
     }

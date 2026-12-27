@@ -11,6 +11,7 @@ const storageKey = isController ? 'buzzroom-controller' : isPlayer ? 'buzzroom-p
 let session;
 let stream;
 let state;
+let receivedAt;
 let connected = false;
 let pending = false;
 let showInvite = false;
@@ -104,7 +105,15 @@ function connect() {
     if (stream !== current) return;
     clearTimeout(connectionTimer);
     connected = true;
+    const oldPhase = state?.final?.phase;
     state = JSON.parse(event.data);
+    receivedAt = performance.now();
+    if (state.final && ['invite', 'final-confirm'].includes(showInvite)) showInvite = false;
+    // Keep the keyboard and draft intact when another team submits.
+    if (isPlayer && oldPhase && oldPhase === state.final?.phase && document.querySelector('#final-form')) {
+      const mine = state.final.mine;
+      if (oldPhase === 'wager' ? mine.wager == null : !mine.response) return;
+    }
     if (state.joinURL) session.joinURL = state.joinURL;
     render();
   };
@@ -160,7 +169,7 @@ function header() {
     ${isPlayer ? '<span class="header-label">Team buzzer</span>' :
       `<div class="header-actions">${isController ? '<strong class="private-label">Private host</strong>' : state && 'joinURL' in state ? '<button class="text-button setup-btn" data-action="setup">Host setup</button>' : ''}
       <button class="help-btn" data-action="help" aria-label="How to play" title="How to play">${icon('help', 22)}</button>
-      ${state ? `<button class="button dark" data-action="invite">${icon('teams', 17)} Invite teams</button>` : ''}</div>`}
+      ${state && !state.final ? `<button class="button dark" data-action="invite">${icon('teams', 17)} Invite teams</button>` : ''}</div>`}
   </div></header>`;
 }
 
@@ -173,19 +182,88 @@ const points = value => new Intl.NumberFormat('en-US').format(value);
 const ranking = teams => [...teams].sort((a, b) => b.score - a.score);
 const connectedDot = () => `<span class="status ${connected ? 'is-connected' : ''}"><i></i>${connected ? 'Room live' : 'Reconnecting'}</span>`;
 
+let countdown;
+
+function updateClock() {
+  const clock = document.querySelector('#final-clock');
+  if (!clock) return;
+  const seconds = Math.max(0, Math.ceil((state.final.deadline - state.final.now - (performance.now() - receivedAt)) / 1000));
+  clock.textContent = seconds ? `${seconds}s` : 'Time’s up';
+  if (!seconds) {
+    const submit = document.querySelector('#final-form button');
+    if (submit) submit.disabled = true;
+  }
+}
+
+function finalForm(round) {
+  const { mine, phase } = round;
+  const wagering = phase === 'wager';
+  if (wagering && mine.wager != null) return `<p>Wager locked · ${points(mine.wager)} points</p>`;
+  if (!wagering && mine.response) return `<p>Answer locked · ${escapeText(mine.response)}</p>`;
+  return `<form id="final-form">
+    ${wagering ? `<label for="final-input">Your wager · 0 to ${points(mine.limit)} points</label>
+      <input id="final-input" name="wager" type="number" inputmode="numeric" min="0" max="${mine.limit}" required placeholder="0">`
+    : `<label for="final-input">Your answer · ${points(mine.wager)} points at stake</label>
+      <input id="final-input" name="response" maxlength="200" required autocomplete="off" placeholder="Enter both names">`}
+    <button class="button dark" type="submit">${wagering ? 'Lock wager' : 'Lock answer'}</button>
+  </form>`;
+}
+
+function finalPanel() {
+  const round = state.final;
+  const { phase, current, submitted } = round;
+  const host = !isDisplay && !isPlayer;
+  const total = state.teams.length;
+  const button = (action, label) => host ? `<button class="button dark" data-action="${action}" ${pending || !connected ? 'disabled' : ''}>${label}</button>` : '';
+  let content = '';
+  if (phase === 'wager') {
+    content = isPlayer ? finalForm(round) : `<p>${submitted} of ${total} wagers locked</p>
+      ${host && submitted < total ? '<p>Unsubmitted wagers will be set to zero.</p>' : ''}
+      ${button('show-question', 'Show question · Start 60s')}`;
+  } else if (phase === 'question' || phase === 'locked') {
+    content = phase === 'question' ? '<strong id="final-clock"></strong>' : '<p>Answers locked</p>';
+    if (isPlayer && phase === 'question') content += finalForm(round);
+    if (!isPlayer) content += `<p>${submitted} of ${total} answers locked</p>`;
+    if (submitted === total || phase === 'locked') content += button('review', 'Reveal first team');
+  } else if (phase === 'review') {
+    const last = round.index + 1 === total;
+    content = `<div class="final-entry"><p>${escapeText(current.name)} · Wagered ${points(current.wager)}</p>
+      <h2>${escapeText(current.response || 'No answer submitted')}</h2></div>`;
+    if (current.correct == null) {
+      if (current.response) content += button('final-correct', 'Correct');
+      content += button('final-incorrect', 'Incorrect');
+    } else {
+      content += `<p>${current.correct ? 'Correct · +' : 'Incorrect · −'}${points(current.wager)} points</p>`;
+      content += button('next-result', last ? 'Reveal answer & winners' : 'Reveal next team');
+    }
+  } else {
+    const sorted = ranking(state.teams);
+    const best = sorted.filter(team => team.score === sorted[0].score);
+    content = `<h2>${best.map(team => escapeText(team.name)).join(', ')} ${best.length > 1 ? 'tie for first' : 'wins'}!</h2>
+      <p>${points(best[0].score)} points</p>`;
+  }
+  return `<section class="final-panel">
+    <div class="clue-kicker">${icon('trophy')} Final wager · ${escapeText(round.category)}</div>
+    <h1>${escapeText(round.question || 'Place your wagers')}</h1>
+    ${round.answer ? `<div class="answer"><span>${phase === 'done' ? 'ANSWER' : 'PRIVATE ANSWER'}</span><strong>${escapeText(round.answer)}</strong></div>` : ''}
+    ${content}
+  </section>`;
+}
+
 function hostView() {
   const { categories, teams, used, total } = state;
   const join = sessionURL();
   const finished = used.length === total;
-  const highest = ranking(teams)[0]?.score;
-  const leaders = teams.filter(team => team.score === highest);
-  const names = leaders.map(team => escapeText(team.name)).join(', ');
   return `<main class="shell host-main">
-    <section aria-label="Game board" class="${isDisplay && !state.active && window.qrcode ? 'projected-board' : ''}">
+    ${!isDisplay && !state.final ? `<div class="round-controls">
+      <span>${used.length} / ${total} clues played</span>
+      <button class="button outline" data-action="final-confirm">${icon('trophy', 17)} Final wager</button>
+    </div>` : ''}
+    ${state.final ? finalPanel() : `<section aria-label="Game board" class="${isDisplay && !state.active && window.qrcode ? 'projected-board' : ''}">
         ${isDisplay && !state.active && window.qrcode ? `<aside class="scan-panel">
           ${teamCode(join)}<strong>Scan to join</strong><span>${state.code}</span>
         </aside>` : ''}
-        ${finished ? `<div class="game-over">${icon('trophy', 24)} <div><strong>Game complete</strong><div>${leaders.length > 1 ? `Tied for first: ${names}` : leaders.length ? `${names} wins with ${points(highest)} points.` : 'All clues have been played.'}</div></div></div>` : ''}
+        ${finished ? '<div class="game-over">Board complete · Final wager up next</div>' : ''}
         ${isDisplay && state.active ? audienceClue(state.active) : `<div class="board-scroll">
           <div class="board-grid">${categories.map((category, col) => `
             <div class="category">
@@ -198,17 +276,17 @@ function hostView() {
               }).join('')}
             </div>`).join('')}</div>
         </div>`}
-      </section>
+      </section>`}
     <section class="scores" aria-label="Scoreboard">
       <div class="scores-heading"><h2>${icon('trophy', 20)} Scoreboard</h2>
-        <span>${used.length} / ${total} clues played</span></div>
+        ${isDisplay && !state.final ? `<span>${used.length} / ${total} clues played</span>` : ''}</div>
           ${teams.length ? `<ol class="team-list">${ranking(teams).map((team, index) => `<li>
             <span class="rank">${index + 1}</span><span class="team-name">${escapeText(team.name)}<small>${team.online ? 'Connected' : 'Offline'}</small></span><strong>${points(team.score)}</strong>
           </li>`).join('')}</ol>` : `<div class="team-empty">${icon('teams', 20)} Waiting for teams</div>`}
     </section>
     ${isDisplay ? '' : `<footer class="host-footer">
-      <button class="text-button" data-action="copy-link" title="Copy invite link">${icon('link', 16)} ${escapeText(join.host)}/join</button>
-      ${teamLink()}
+      ${state.final ? '' : `<button class="text-button" data-action="copy-link" title="Copy invite link">${icon('link', 16)} ${escapeText(join.host)}/join</button>`}
+      ${state.final ? '' : teamLink()}
       ${isController ? '' : `<button class="text-button" data-action="new">New game ${icon('arrow', 15)}</button>`}
     </footer>`}
   </main>`;
@@ -267,6 +345,10 @@ function playerView(error) {
       </form>
     </section></main>`;
   }
+  if (state.final) {
+    const team = state.teams.find(team => team.id === session.id);
+    return `<main class="player-main"><div class="player-meta">${connectedDot()}<strong>${escapeText(team.name)} · ${points(team.score)} pts</strong></div>${finalPanel()}</main>`;
+  }
   const { active, code, used, total } = state;
   const team = state.teams.find(team => team.id === session.id);
   const winner = state.teams.find(team => team.id === active?.winner);
@@ -277,8 +359,8 @@ function playerView(error) {
   let title = 'Waiting for a clue';
   let message = 'The host will pick a clue to start the round.';
   if (used.length === total) {
-    title = 'Game complete';
-    message = 'Thanks for playing!';
+    title = 'Board complete';
+    message = 'Waiting for the final wager.';
   } else if (active?.challenge) {
     title = winner ? `${winner.name} wins!` : 'All teams play';
     message = winner ? `+${active.value} points` : 'Wait for the host to start the challenge.';
@@ -391,6 +473,14 @@ function legacyChallengeDialog(clue, winner) {
 
 function dialogContent() {
   if (isDisplay || !state) return '';
+  if (showInvite === 'final-confirm' && !state.teams.length) return `<div class="dialog-top"><h2>Final wager</h2>
+    <button class="icon-btn" data-action="close" aria-label="Close">${icon('close')}</button></div>
+    <p class="dialog-copy">At least one team needs to join before you can start the final round.</p>
+    <button class="button dark" data-action="invite">Invite teams</button>`;
+  if (showInvite === 'final-confirm') return `<div class="dialog-top"><h2>Start final wager?</h2>
+    <button class="icon-btn" data-action="close" aria-label="Close">${icon('close')}</button></div>
+    <p class="dialog-copy">This closes the board and team registration. Teams wager up to their score, then have 60 seconds to answer. Missing answers lose the wager. Reveal teams from last place to first.</p>
+    <button class="button dark" data-action="start-final">Start final wager</button>`;
   if (showInvite === 'setup') return setupDialog();
   if (showInvite === 'help') return `<div class="dialog-top"><h2>How to play</h2><button class="icon-btn" data-action="close" aria-label="Close">${icon('close')}</button></div>
     <ol class="guide"><li>Open Invite teams to share the team QR code, link or room code.</li><li>Pick a clue, read it aloud, and open the buzzers.</li><li>Teams can buzz once per clue. Everyone sees the order. A correct answer earns points and closes the queue. An incorrect answer costs points and passes the turn to the next team while the answer is hidden.</li><li>Select Reveal answer to show the answer, then return to the board.</li><li>For Game On, all teams compete together. Select Start challenge. Teams buzz when finished. Verify the first finish and award points, or skip an early buzz to review the next team.</li></ol>`;
@@ -436,6 +526,11 @@ function render(error) {
     app.innerHTML = header() + (isPlayer ? playerView(error) : state ? hostView() :
       `<main class="shell loading"><h1>Game board</h1><p>${error ? escapeText(error) : 'Opening your room…'}</p>
       ${error && !isController && !isDisplay ? '<button class="button dark" data-action="create">Try again</button>' : ''}</main>`);
+  }
+  clearInterval(countdown);
+  if (state?.final?.phase === 'question') {
+    updateClock();
+    countdown = setInterval(updateClock, 250);
   }
   const content = dialogContent();
   if (content) {
@@ -523,7 +618,16 @@ document.addEventListener('click', event => {
   const action = button.dataset.action;
   switch (action) {
     case 'setup': return setupHost();
-    case 'invite': case 'help': case 'new':
+    case 'start-final':
+      showInvite = false;
+      return gameAction(action);
+    case 'show-question': case 'review':
+      return gameAction(action);
+    case 'next-result':
+      return gameAction(action, { teamId: state.final.current.id });
+    case 'final-correct': case 'final-incorrect':
+      return gameAction('grade', { teamId: state.final.current.id, correct: action === 'final-correct' });
+    case 'final-confirm': case 'invite': case 'help': case 'new':
       showInvite = action;
       return render();
     case 'close':
@@ -560,6 +664,22 @@ dialog.addEventListener('cancel', event => {
 });
 
 document.addEventListener('submit', async event => {
+  if (event.target.id === 'final-form') {
+    event.preventDefault();
+    const input = event.target.querySelector('input');
+    const submit = event.target.querySelector('button');
+    if (!input.value.trim() || submit.disabled) return;
+    submit.disabled = true;
+    try {
+      await post(`/api/rooms/${session.code}/final`, {
+        [input.name]: input.name === 'wager' ? input.valueAsNumber : input.value.trim(),
+      }, session.token);
+    } catch (error) {
+      announce(error.message);
+      submit.disabled = false;
+    }
+    return;
+  }
   if (event.target.id !== 'join-form') return;
   event.preventDefault();
   const form = event.target;
